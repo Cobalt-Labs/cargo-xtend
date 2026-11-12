@@ -1,5 +1,5 @@
 [package]
-name = "cargoplugin_buildtool_extension"
+name = "cargo-xtend"
 version = "0.1.0"
 edition = "2024"
 
