@@ -59,6 +59,38 @@ pub fn run_doctor(args: DoctorArgs) {
     println!("\n{}", "Doctor check complete!!".green().bold());
 }
 
-pub fn check_dependencies(pkg: &Package) {}
+pub fn check_dependencies(pkg: &Package) {
+    let heavy_crates = ["tokio", "reqwest", "rusqlite"];
+    for depn in &pkg.dependencies {
+        if heavy_crates.contains(&&depn.name.as_str()) {
+            println!("\n Heavy dependency detected!! {}", depn.name.yellow());
+        }
+    }
+}
 
-pub fn scan_for_unsafe(pkg: &Package) {}
+pub fn scan_for_unsafe(pkg: &Package) {
+    let src_dir = pkg.manifest_path.parent().unwrap().join("src");
+    if !src_dir.exists() {
+        return;
+    }
+
+    println!("Scanning for unsafe blocks...");
+    let mut unsafe_count = 0;
+
+    if let Ok(entires) = fs::read_dir(src_dir) {
+        for entry in entires.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("rs") {
+                if let Ok(content) = fs::read_to_string(&path) {
+                    if content.contains("unsafe {") || content.contains("unsafe fn") {
+                        unsafe_count += 1;
+                        println!("Found unsafe in: {}", path.file_name().unwrap().to_string_lossy().red());
+                    }
+                }
+            }
+        }
+        if unsafe_count == 0 {
+            println!("No unsafe blocks found!");
+        }
+    }
+}
