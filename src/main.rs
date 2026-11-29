@@ -1,10 +1,19 @@
-use cargo_metadata::{MetadataCommand, Package};
-use clap::Parser;
-use colored::*;
-use std::fs;
+mod checks;
+mod report;
+mod scaffold;
 
+use clap::Parser;
+use colored::Colorize;
+use std::process::ExitCode;
+
+use checks::unsafe_scan::scan_for_unsafe;
+use checks::workspace::{check_dependencies, load_metadata};
+use report::{CheckResult, DoctorReport};
+use scaffold::scaffold_build_script;
+
+/// Command-line arguments for `cargo-doctor`.
 #[derive(Debug, Parser)]
-#[command(name = "cargo-doctor", version, about = "A custom Cargo build-tool extension")]
+#[command(name = "cargo-doctor", version, about = "A Cargo workspace diagnostic tool")]
 pub struct DoctorArgs {
     #[arg(short, long)]
     pub path: Option<String>,
@@ -12,11 +21,9 @@ pub struct DoctorArgs {
     pub check_unsafe: bool,
     #[arg(long)]
     pub init_build: bool,
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
-    pub _rest: Vec<String>,
 }
 
-fn main() {
+fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if matches!(
         args.first().map(String::as_str),
@@ -29,104 +36,54 @@ fn main() {
         args.remove(pos);
     }
 
-    let args = DoctorArgs::parse_from(args);
-    run_doctor(&args);
+    let parsed = DoctorArgs::parse_from(std::iter::once("cargo-doctor".to_string()).chain(args));
+    let report = run_doctor(&parsed);
+    report.print();
+
+    if report.has_failures() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
-pub fn run_doctor(args: &DoctorArgs) {
-    println!(
-        "{}",
-        "Cargo Doctor: Initializing workspace audit..".cyan().bold()
-    );
+/// Run all enabled diagnostic checks and return the collected report.
+pub fn run_doctor(args: &DoctorArgs) -> DoctorReport {
+    println!("{}", "Cargo Doctor".cyan().bold());
 
-    let mut cmd = MetadataCommand::new();
-    if let Some(path) = &args.path {
-        cmd.current_dir(path);
-    }
+    let mut report = DoctorReport::new();
 
-    let metadata = match cmd.exec() {
+    let metadata = match load_metadata(args.path.as_deref()) {
         Ok(m) => m,
-        Err(e) => {
-            eprintln!(
-                "{} Failed to read cargo metadata: {}",
-                "Error:".red().bold(),
-                e
+        Err(err) => {
+            report.push(
+                CheckResult::fail("Cargo metadata", err)
+                    .with_hint("run inside a Cargo workspace or pass --path <dir>"),
             );
-            std::process::exit(1);
+            return report;
         }
     };
 
-    println!(
-        "Workspace root: {} ",
-        metadata.workspace_root.to_string().yellow()
-    );
-
     let packages = metadata.workspace_packages();
-    println!("Found {} packages", packages.len());
+    report.push(CheckResult::pass(
+        "Workspace",
+        format!(
+            "{} ({} package(s))",
+            metadata.workspace_root,
+            packages.len()
+        ),
+    ));
 
     for pkg in packages {
-        println!("\n Packages: {}", pkg.name.green().bold());
-        check_dependencies(&pkg);
-
+        report.push(check_dependencies(pkg));
         if args.check_unsafe {
-            scan_for_unsafe(pkg);
+            report.push(scan_for_unsafe(pkg));
         }
     }
 
     if args.init_build {
-        scaffold_build_script(&metadata.workspace_root);
+        report.push(scaffold_build_script(&metadata.workspace_root));
     }
 
-    println!("\n{}", "Doctor check complete!!".green().bold());
-}
-
-pub fn check_dependencies(pkg: &Package) {
-    let heavy_crates = ["tokio", "reqwest", "rusqlite"];
-    for depn in &pkg.dependencies {
-        if heavy_crates.contains(&&depn.name.as_str()) {
-            println!("\n Heavy dependency detected!! {}", depn.name.yellow());
-        }
-    }
-}
-
-pub fn scan_for_unsafe(pkg: &Package) {
-    let src_dir = pkg.manifest_path.parent().unwrap().join("src");
-    if !src_dir.exists() {
-        return;
-    }
-
-    println!("Scanning for unsafe blocks...");
-    let mut unsafe_count = 0;
-
-    if let Ok(entires) = fs::read_dir(src_dir) {
-        for entry in entires.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("rs") {
-                if let Ok(content) = fs::read_to_string(&path) {
-                    if content.contains("unsafe {") || content.contains("unsafe fn") {
-                        unsafe_count += 1;
-                        println!(
-                            "Found unsafe in: {}",
-                            path.file_name().unwrap().to_string_lossy().red()
-                        );
-                    }
-                }
-            }
-        }
-        if unsafe_count == 0 {
-            println!("No unsafe blocks found!");
-        }
-    }
-}
-
-pub fn scaffold_build_script(root: &camino::Utf8Path) {
-    let build_rs_path = root.join("build.rs");
-    if build_rs_path.exists() {
-        println!("{} build.rs already exists.", "Notice:".yellow());
-        return;
-    }
-    let template = r#"fn main() {}"#;
-    if fs::write(&build_rs_path, template).is_ok() {
-        println!("{} Generated build.rs at {}", "Success:".green(), build_rs_path);
-    }
+    report
 }
