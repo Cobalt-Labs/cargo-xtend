@@ -6,6 +6,7 @@ use clap::Parser;
 use colored::Colorize;
 use std::process::ExitCode;
 
+use checks::toolchain::check_toolchain;
 use checks::unsafe_scan::scan_for_unsafe;
 use checks::workspace::{check_dependencies, load_metadata};
 use report::{CheckResult, DoctorReport};
@@ -52,6 +53,7 @@ pub fn run_doctor(args: &DoctorArgs) -> DoctorReport {
     println!("{}", "Cargo Doctor".cyan().bold());
 
     let mut report = DoctorReport::new();
+    report.extend(check_toolchain());
 
     let metadata = match load_metadata(args.path.as_deref()) {
         Ok(m) => m,
