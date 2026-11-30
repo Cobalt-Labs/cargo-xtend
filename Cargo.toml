@@ -2,6 +2,12 @@
 name = "cargo-xtend"
 version = "0.1.0"
 edition = "2024"
+description = "A flutter-doctor style diagnostic CLI and library for Cargo workspaces"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["cargo", "cli", "doctor", "diagnostics", "tooling"]
+categories = ["development-tools::cargo-plugins", "command-line-utilities"]
+repository = "https://github.com/Cobalt-Labs/cargo-xtend"
 
 [[bin]]
 name = "cargo-doctor"
